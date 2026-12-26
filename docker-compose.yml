@@ -1,0 +1,119 @@
+services:
+  # PostgreSQL opcional no Docker (ativado quando COMPOSE_PROFILES=local-postgres)
+  postgres:
+    image: postgres:16-alpine
+    container_name: wa_gateway_postgres
+    profiles: ["local-postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-evolution_gateway}
+      POSTGRES_USER: ${POSTGRES_USER:-evolution}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-evolution} -d ${POSTGRES_DB:-evolution_gateway}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wa_gateway_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: wa_gateway_redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wa_gateway_net
+
+  evolution-api:
+    image: ${EVOLUTION_IMAGE:-evoapicloud/evolution-api:latest}
+    container_name: wa_gateway_evolution
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - DOCKER_ENV=true
+      - SERVER_TYPE=http
+      - SERVER_PORT=8080
+      - SERVER_URL=${APP_PUBLIC_URL}
+      - AUTHENTICATION_TYPE=apikey
+      - AUTHENTICATION_API_KEY=${EVOLUTION_API_KEY}
+      - AUTHENTICATION_EXPOSE_INVALID_TOKEN=false
+      - DATABASE_ENABLED=true
+      - DATABASE_PROVIDER=${DATABASE_PROVIDER:-postgresql}
+      - DATABASE_CONNECTION_URI=${EVOLUTION_DATABASE_URL}
+      - DATABASE_CONNECTION_CLIENT_NAME=evolution_gateway
+      - CACHE_REDIS_ENABLED=true
+      - CACHE_REDIS_URI=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - CACHE_REDIS_PREFIX_KEY=evolution
+      - CACHE_REDIS_SAVE_INSTANCES=false
+      - CACHE_LOCAL_ENABLED=false
+      - DEL_INSTANCE=${EVOLUTION_DEL_INSTANCE:-false}
+      - LOG_LEVEL=${EVOLUTION_LOG_LEVEL:-ERROR,WARN,INFO}
+      - LOG_COLOR=false
+      - LOG_BAILEYS=error
+      - LANGUAGE=pt-BR
+      - WEBHOOK_GLOBAL_ENABLED=false
+      - WA_BUSINESS_TOKEN_WEBHOOK=${WA_BUSINESS_TOKEN_WEBHOOK:-}
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks:
+      - wa_gateway_net
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wa_gateway_api
+    restart: unless-stopped
+    depends_on:
+      - evolution-api
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - APP_NAME=${APP_NAME:-WhatsApp API Gateway}
+      - APP_DOMAIN=${APP_DOMAIN}
+      - APP_PUBLIC_URL=${APP_PUBLIC_URL}
+      - APP_PORT=3000
+      - DATABASE_URL=${DATABASE_URL}
+      - DATABASE_SSL=${DATABASE_SSL:-auto}
+      - ADMIN_NAME=${ADMIN_NAME:-Administrador}
+      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-24h}
+      - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET}
+      - EVOLUTION_API_URL=http://evolution-api:8080
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY}
+      - WA_BUSINESS_TOKEN_WEBHOOK=${WA_BUSINESS_TOKEN_WEBHOOK:-}
+      - GATEWAY_INTERNAL_URL=http://gateway:3000
+      - WEBHOOK_TIMEOUT_MS=${WEBHOOK_TIMEOUT_MS:-10000}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - RATE_LIMIT_MAX_PER_MIN=${RATE_LIMIT_MAX_PER_MIN:-240}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - wa_gateway_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  evolution_instances:
+
+networks:
+  wa_gateway_net:
+    driver: bridge
