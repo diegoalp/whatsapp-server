@@ -204,10 +204,22 @@ class EvolutionClient {
   }
 
   async getConnectionState(instanceName: string): Promise<{ state: string; raw: unknown }> {
-    const data = await this.request<{ instance?: { state?: string }; state?: string }>(
+    const data = await this.request<{
+      instance?: { state?: string; connectionStatus?: string; status?: string };
+      state?: string;
+      connectionStatus?: string;
+      status?: string;
+    }>(
       `/instance/connectionState/${encodeURIComponent(instanceName)}`,
     );
-    const state = data?.instance?.state ?? data?.state ?? 'close';
+    const state =
+      data?.instance?.state ??
+      data?.instance?.connectionStatus ??
+      data?.instance?.status ??
+      data?.state ??
+      data?.connectionStatus ??
+      data?.status ??
+      'close';
     return { state, raw: data };
   }
 
